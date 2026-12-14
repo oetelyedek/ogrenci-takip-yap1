@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Öğrenci Takip</title>
+<meta name="claude:search" content="Telefonda kullanılan öğrenci takip uygulaması. Haftalık program çizelgesinde gelinen ve gelinmeyen günler işaretlenir, ücret girilir, haftalık ve aylık rapor alınır.">
+<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,700;6..12,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3f2;--card:#fff;--ink:#14302f;--mut:#5b7371;--line:#cfdcda;--acc:#0d6b68;--on:#fff;--ok:#1f7a3d;--no:#b3362b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1c1c;--card:#172828;--ink:#e3efed;--mut:#93adaa;--line:#2c4443;--acc:#5cc4bd;--on:#08201f;--ok:#62c985;--no:#f08a7f}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1c1c;--card:#172828;--ink:#e3efed;--mut:#93adaa;--line:#2c4443;--acc:#5cc4bd;--on:#08201f;--ok:#62c985;--no:#f08a7f}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Nunito Sans",system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:12px}
+h1{font-size:1.4rem;margin:4px 0 10px}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:42px;padding:6px 10px}
+button.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:700}
+.row{display:flex;gap:6px;align-items:center;margin:8px 0}.row>.g{flex:1;text-align:center;font-weight:700}
+.tabs button{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;margin:8px 0}
+.top{display:flex;justify-content:space-between;gap:8px;font-weight:800}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}
+.week button{padding:4px 0;min-height:52px;font-size:.78rem;border-radius:8px}
+.week .plan{border:2px solid var(--acc)}
+.week .g1{background:var(--ok);color:var(--card);border-color:var(--ok)}
+.week .g0{background:var(--no);color:var(--card);border-color:var(--no)}
+.week b{display:block;font-size:1rem}
+.mut{color:var(--mut);font-size:.88rem}
+form input,form select{width:100%;margin:4px 0}
+.chk{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chk button[aria-pressed=true]{background:var(--acc);color:var(--on)}
+</style></head><body><main>
+<h1>Öğrenci Takip</h1>
+<div class="row tabs" id="tabs"></div>
+<div id="view">Yükleniyor…</div>
+<p class="mut" id="msg" role="status"></p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const G=['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
+let S={},tab='week',mode='week',off=0,edit=null,save,remove;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const tl=n=>n.toLocaleString('tr-TR')+' ₺';
+const day=d=>d.toLocaleDateString('tr-TR',{day:'numeric',month:'short'});
+const list=()=>Object.entries(S).sort((a,b)=>a[1].name.localeCompare(b[1].name,'tr'));
+function range(m){
+  const n=new Date();let a,len;
+  if(m==='week'){a=new Date(n.getFullYear(),n.getMonth(),n.getDate()-(n.getDay()+6)%7+off*7);len=7}
+  else{a=new Date(n.getFullYear(),n.getMonth()+off,1);len=new Date(a.getFullYear(),a.getMonth()+1,0).getDate()}
+  return Array.from({length:len},(_,i)=>new Date(a.getFullYear(),a.getMonth(),a.getDate()+i));
+}
+function nav(d,m){
+  const t=m==='week'?day(d[0])+' – '+day(d[6]):d[0].toLocaleDateString('tr-TR',{month:'long',year:'numeric'});
+  return `<div class="row"><button data-a="prev" aria-label="Önceki">‹</button><span class="g">${t}</span><button data-a="next" aria-label="Sonraki">›</button></div>`;
+}
+function calc(s,d,m){
+  const came=d.filter(x=>s.att[iso(x)]===1||s.att[iso(x)]===2),miss=d.filter(x=>s.att[iso(x)]===0);
+  const fee=s.type==='ders'?came.filter(x=>s.att[iso(x)]===1).length*s.fee:(m==='month'?s.fee:null);
+  return{came,miss,fee};
+}
+const paid=s=>(s.pay||[]).reduce((t,p)=>t+p.n,0);
+function due(id,s){
+  const came=Object.keys(s.att).filter(k=>s.att[k]===1);
+  if(s.type==='ders')return came.length*s.fee;
+  const first=[iso(new Date(+id.slice(1))),...Object.keys(s.att)].sort()[0],n=new Date();
+  return Math.max(1,(n.getFullYear()-+first.slice(0,4))*12+n.getMonth()+2-+first.slice(5,7))*s.fee;
+}
+let sel=iso(new Date()),openH=null;
+const wd=k=>(new Date(k+'T00:00').getDay()+6)%7;
+function timeOf(s,k){
+  if(s.ex&&k in s.ex)return s.ex[k];
+  const w=wd(k);
+  if(s.days.includes(w))return (s.times||{})[w]??s.time??'';
+  return k in s.att?s.time||'':null;
+}
+function calendar(L){
+  const d=range('month');
+  let h=nav(d,'month')+`<div class="week">${G.map(g=>`<span class="mut">${g}</span>`).join('')}${'<span></span>'.repeat(wd(iso(d[0])))}${d.map(x=>{const k=iso(x),c=L.filter(([,s])=>timeOf(s,k)!==null).length;return `<button data-a="pick" data-v="${k}" class="${k===sel?'p':k===iso(new Date())?'plan':''}"><b>${x.getDate()}</b>${c?c+' ders':''}</button>`}).join('')}</div>`;
+  const on=L.map(([id,s])=>({id,s,t:timeOf(s,sel)})).filter(x=>x.t!==null).sort((a,b)=>a.t.localeCompare(b.t));
+  const free=L.filter(([,s])=>timeOf(s,sel)===null);
+  const hours=[...new Set([...Array.from({length:14},(_,i)=>String(i+8).padStart(2,'0')),...on.map(x=>x.t.slice(0,2))])].sort();
+  h+=`<h1>${new Date(sel+'T00:00').toLocaleDateString('tr-TR',{day:'numeric',month:'long',weekday:'long'})}</h1>`;
+  h+=hours.map(hr=>`<div class="card"><div class="top"><span>${hr?hr+':00':'Saatsiz'}</span>${hr&&free.length?`<button data-a="open" data-v="${hr}" aria-label="${hr}:00 için öğrenci ekle">+</button>`:''}</div>${on.filter(x=>x.t.slice(0,2)===hr).map(({id,s,t})=>`<div class="row" style="flex-wrap:wrap"><span class="g" style="flex-basis:100%;text-align:left">${esc(s.name)} <span class="mut">${t}${s.att[sel]===1&&s.type==='ders'?' · '+tl(s.fee):''}</span></span><button data-a="set" data-id="${id}" data-v="1" class="${s.att[sel]===1?'p':''}">Geldi</button><button data-a="set" data-id="${id}" data-v="0" class="${s.att[sel]===0?'p':''}">Gelmedi</button><button data-a="set" data-id="${id}" data-v="2" class="${s.att[sel]===2?'p':''}">Anlık</button><button data-a="off" data-id="${id}" aria-label="Dersi kaldır">×</button></div>`).join('')}${openH===hr&&free.length?`<form class="add"><select name="s" aria-label="Öğrenci">${free.map(([id,s])=>`<option value="${id}">${esc(s.name)}</option>`).join('')}</select><input name="t" type="time" value="${hr}:00" required><label class="row"><input name="w" type="checkbox" style="width:auto"> Her hafta tekrarla</label><button class="p">Takvime yaz</button></form>`:''}</div>`).join('');
+  return h;
+}
+let dl=null;
+(async()=>{dl=window.claude?await claude.use('downloads'):null})();
+async function excel(){
+  const L=list(),wb=XLSX.utils.book_new();
+  const add=(name,rows)=>{const w=XLSX.utils.aoa_to_sheet(rows);w['!cols']=rows[0].map(()=>({wch:20}));XLSX.utils.book_append_sheet(wb,w,name)};
+  add('Özet',[['Öğrenci','Toplam gelme','Gelmeme','Bu hafta (₺)','Bu ay (₺)','Toplam ücret (₺)','Ödenen (₺)','Kalan (₺)'],...L.map(([id,s])=>{const v=Object.values(s.att),a=due(id,s);return[s.name,v.filter(x=>x===1||x===2).length,v.filter(x=>x===0).length,nowFee(s,'week')??'',nowFee(s,'month'),a,paid(s),a-paid(s)]})]);
+  add('Yoklama',[['Tarih','Öğrenci','Durum'],...L.flatMap(([,s])=>Object.entries(s.att).map(([k,v])=>[k,s.name,v===2?'Anlık (ücretsiz)':v?'Geldi':'Gelmedi'])).sort((a,b)=>a[0].localeCompare(b[0]))]);
+  add('Ödemeler',[['Tarih','Öğrenci','Tutar (₺)'],...L.flatMap(([,s])=>(s.pay||[]).map(p=>[p.d,s.name,p.n])).sort((a,b)=>a[0].localeCompare(b[0]))]);
+  try{await dl.save({filename:'ogrenci-takip.xlsx',data:XLSX.write(wb,{bookType:'xlsx',type:'array'})});$('msg').textContent='Excel dosyası kaydedildi.'}
+  catch(e){$('msg').textContent=e.code==='declined'?'':'Excel kaydedilemedi. Sayfayı tarayıcıda açıp tekrar deneyin.'}
+}
+function nowFee(s,m){
+  const o=off;off=0;const d=range(m);off=o;
+  return calc(s,d,m).fee;
+}
+function summary(L){
+  if(!L.length)return'';
+  const rows=L.map(([id,s])=>[esc(s.name),nowFee(s,'week'),nowFee(s,'month'),due(id,s),due(id,s)-paid(s)]);
+  const sum=i=>rows.reduce((t,r)=>t+(r[i]||0),0);
+  const card=r=>`<div class="card"><div class="top"><span>${r[0]}</span></div><div>Bu hafta: <b>${r[1]===null?'aylık ücret':tl(r[1])}</b><br>Bu ay: <b>${tl(r[2])}</b><br>Toplam: <b>${tl(r[3])}</b><br>Ödemesi gereken: <b>${tl(Math.max(0,r[4]))}</b></div></div>`;
+  return rows.map(card).join('')+card(['Tüm öğrenciler',sum(1),sum(2),sum(3),rows.reduce((t,r)=>t+Math.max(0,r[4]),0)])+'<h1>Dönem raporu</h1>';
+}
+function render(){
+  $('tabs').innerHTML=[['week','Takvim'],['report','Rapor'],['pay','Ödeme'],['students','Öğrenciler']].map(([k,t])=>`<button data-a="tab" data-v="${k}" class="${tab===k?'p':''}">${t}</button>`).join('');
+  const L=list();let h='';
+  const empty='<div class="card">Henüz öğrenci yok. “Öğrenciler” sekmesinden ilk öğrencinizi ekleyin.</div>';
+  if(tab==='week'){
+    h=calendar(L)+(L.length?'':empty);
+  }else if(tab==='report'){
+    const d=range(mode);let total=0;
+    const cards=L.map(([id,s])=>{const r=calc(s,d,mode);total+=r.fee||0;
+      return `<div class="card"><div class="top"><span>${esc(s.name)}</span><span>${r.fee===null?'Aylık '+tl(s.fee):tl(r.fee)}</span></div><div>Geldi: ${r.came.length}, gelmedi: ${r.miss.length}</div><div>Bu dönemde ödenen: ${tl((s.pay||[]).filter(p=>d.some(x=>iso(x)===p.d)).reduce((t,p)=>t+p.n,0))}</div><div class="mut">Geldiği: ${r.came.map(day).join(', ')||'yok'}<br>Gelmediği: ${r.miss.map(day).join(', ')||'yok'}</div></div>`}).join('');
+    h=summary(L)+`<div class="row tabs"><button class="p" data-a="xlsx">Excel olarak kaydet</button></div><div class="row tabs"><button data-a="mode" data-v="week" class="${mode==='week'?'p':''}">Haftalık</button><button data-a="mode" data-v="month" class="${mode==='month'?'p':''}">Aylık</button></div>`+nav(d,mode)+`<div class="card top"><span>Toplam ücret</span><span>${tl(total)}</span></div>`+(mode==='week'?'<p class="mut">Haftalık toplama yalnızca ders başı ücretler girer.</p>':'')+(cards||empty);
+  }else if(tab==='pay'){
+    let owed=0;
+    const cards=L.map(([id,s])=>{const a=due(id,s),p=paid(s),k=a-p;owed+=Math.max(0,k);
+      return `<div class="card"><div class="top"><span>${esc(s.name)}</span><span style="color:var(${k>0?'--no':'--ok'})">${k>0?'Borç '+tl(k):k<0?'Fazla ödeme '+tl(-k):'Borcu yok'}</span></div><div class="mut">Toplam ücret ${tl(a)}, ödenen ${tl(p)}</div><form class="pay" data-id="${id}"><div class="row"><input name="n" type="number" inputmode="decimal" min="1" step="any" placeholder="Tutar (₺)" aria-label="Tutar" style="width:0;flex:1" required><input name="d" type="date" value="${iso(new Date())}" aria-label="Ödeme tarihi" style="width:0;flex:1" required></div><button class="p">Ödeme al</button></form>${(s.pay||[]).slice().sort((x,y)=>y.d.localeCompare(x.d)).map(x=>`<div class="row"><span class="g">${day(new Date(x.d+'T00:00'))} ${x.d.slice(0,4)}: ${tl(x.n)}</span><button data-a="delpay" data-id="${id}" data-v="${x.t}">Sil</button></div>`).join('')}</div>`}).join('');
+    h=`<div class="card top"><span>Toplam alacak</span><span>${tl(owed)}</span></div>`+(cards||empty);
+  }else{
+    const s=edit&&S[edit]||{name:'',time:'',fee:'',type:'ders',days:[]};
+    h=`<form class="card" id="f"><b>${edit?'Öğrenciyi düzenle':'Yeni öğrenci'}</b><input id="n" placeholder="Ad soyad" value="${esc(s.name)}" required><div class="chk">${G.map((g,i)=>`<button type="button" data-a="day" data-v="${i}" aria-pressed="${s.days.includes(i)}">${g}</button>`).join('')}</div><label class="mut">Ders saati<input id="t" type="time" value="${esc(s.time||'')}"></label><select id="y" aria-label="Ücret türü"><option value="ders">Ders başı ücret</option><option value="aylik" ${s.type==='aylik'?'selected':''}>Aylık sabit ücret</option></select><input id="u" type="number" inputmode="decimal" min="0" placeholder="Ücret (₺)" value="${esc(s.fee)}" required><button class="p">Kaydet</button> ${edit?'<button type="button" data-a="cancel">Vazgeç</button>':''}</form>`+L.map(([id,x])=>`<div class="card"><div class="top"><span>${esc(x.name)}</span><span>${tl(x.fee)}</span></div><div class="mut">${x.days.map(i=>G[i]).join(', ')||'Gün seçilmedi'} ${esc(x.time||'')}</div><div class="row"><button data-a="edit" data-id="${id}">Düzenle</button><button data-a="del" data-id="${id}">Sil</button></div></div>`).join('');
+  }
+  $('view').innerHTML=h;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]');if(!b||!save)return;
+  const{a,v,id}=b.dataset;
+  if(a==='day'){b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');return}
+  if(a==='del'){if(b.textContent==='Sil'){b.textContent='Silmek için tekrar dokun';return}delete S[id];if(edit===id)edit=null;remove(id)}
+  if(a==='delpay'){if(b.textContent==='Sil'){b.textContent='Emin misiniz?';return}S[id].pay=S[id].pay.filter(x=>x.t!==+v);save(id)}
+  if(a==='xlsx'){if(dl)excel();else $('msg').textContent='Bu görünümde dosya kaydedilemiyor.';return}
+  if(a==='pick'){sel=v;openH=null}
+  if(a==='open')openH=openH===v?null:v;
+  if(a==='set'){const s=S[id];if(s.att[sel]===+v)delete s.att[sel];else{s.att[sel]=+v;s.ex={...s.ex,[sel]:timeOf(s,sel)??s.time??''}}save(id)}
+  if(a==='off'){if(b.textContent==='×'){b.textContent='Sil?';return}const s=S[id];s.ex={...s.ex,[sel]:null};delete s.att[sel];save(id)}
+  if(a==='tab'){sel=iso(new Date());openH=null;tab=v;off=0;edit=null}
+  if(a==='mode'){mode=v;off=0}
+  if(a==='prev')off--;if(a==='next')off++;
+  if(tab==='week'&&(a==='prev'||a==='next')){sel=off?iso(range('month')[0]):iso(new Date());openH=null}
+  if(a==='edit'){edit=id;scrollTo(0,0)}
+  if(a==='cancel')edit=null;
+  if(a==='mark'){const s=S[id],c=s.att[v];if(c===undefined)s.att[v]=1;else if(c===1)s.att[v]=0;else delete s.att[v];save(id)}
+  render();
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();if(!save)return;
+  const f=e.target;
+  if(f.className==='add'){const p=f.elements.s.value,s=S[p],t=f.elements.t.value,w=wd(sel);s.ex={...s.ex};
+    if(f.elements.w.checked){if(!s.days.includes(w))s.days=[...s.days,w].sort();s.times={...s.times,[w]:t};delete s.ex[sel]}else s.ex[sel]=t;
+    openH=null;document.activeElement.blur();save(p);render();return}
+  if(f.className==='pay'){const p=f.dataset.id;S[p].pay=[...(S[p].pay||[]),{t:Date.now(),d:f.elements.d.value,n:Number(f.elements.n.value)}];document.activeElement.blur();save(p);render();return}
+  const name=$('n').value.trim();if(!name)return;
+  const id=edit||'s'+Date.now();
+  S[id]={...S[id],name,time:$('t').value,type:$('y').value,fee:Number($('u').value)||0,days:[...document.querySelectorAll('[data-a=day][aria-pressed=true]')].map(b=>+b.dataset.v),att:S[id]?S[id].att:{},times:S[id]&&S[id].time===$('t').value?S[id].times||{}:{}};
+  edit=null;save(id);render();
+});
+const fail=()=>{$('msg').textContent='Kaydedilemedi. İnternet bağlantınızı kontrol edip sayfayı yeniden açın.'};
+function local(){
+  try{S=JSON.parse(localStorage.getItem('takip'))||{}}catch(e){}
+  save=remove=()=>{try{localStorage.setItem('takip',JSON.stringify(S))}catch(e){fail()}};
+  $('msg').textContent='Kayıtlar yalnızca bu cihazda tutuluyor.';render();
+}
+(async()=>{
+  const db=window.claude?await claude.use('db'):null,user=db?await claude.use('user'):null;
+  const uid=user?await user.id():null;
+  if(!uid)return local();
+  const col='data/users/'+uid,busy={},q={};
+  const run=(id,f)=>{busy[id]=(busy[id]||0)+1;q[id]=(q[id]||Promise.resolve()).then(f).catch(fail).finally(()=>busy[id]--)};
+  db.collection(col).onSnapshot(snap=>{
+    const N={};snap.docs.forEach(d=>N[d.id]=JSON.parse(JSON.stringify(d.data())));
+    for(const id in busy)if(busy[id]){if(S[id])N[id]=S[id];else delete N[id]}
+    S=N;
+    save=id=>{const c=JSON.parse(JSON.stringify(S[id]));run(id,()=>db.doc(col+'/'+id).set(c))};
+    remove=id=>run(id,()=>db.doc(col+'/'+id).delete());
+    if(!(document.activeElement&&document.activeElement.closest('form')))render();
+  },()=>{$('view').textContent='Kayıtlar okunamadı. Sayfayı yeniden açın.'});
+})();
+</script></body></html>
